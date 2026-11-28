@@ -153,6 +153,18 @@ function ensureMarketScreenStyles() {
             border-bottom: 1px solid rgba(128, 128, 128, 0.2);
         }
         .ms-sold-item p { margin: 0; }
+        .ms-sold-item { align-items: center; }
+        /* Same card-look reset as the holdings rows (keeps logos.js happy) */
+        .ms-sold-item.stock-item {
+            background: none;
+            border: 0;
+            border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+            box-shadow: none;
+            border-radius: 0;
+            margin: 0;
+            padding: 12px 0;
+        }
+        .ms-sold-item .stock-avatar { flex-shrink: 0; }
         .ms-sold-item .ms-sold-right { text-align: right; flex-shrink: 0; }
         .ms-row-info { flex: 1; min-width: 0; }
         .ms-row-info p { margin: 0; }
@@ -203,6 +215,7 @@ function ensureMarketScreenStyles() {
             border-bottom: 1px solid rgba(128, 128, 128, 0.2);
         }
         .ms-news-item a { color: inherit; text-decoration: none; }
+        a.ms-news-item { display: block; color: inherit; text-decoration: none; }
         .ms-news-item p { margin: 0; }
         .ms-news-title { font-size: 14px; font-weight: 600; line-height: 1.35; }
         .ms-news-meta { font-size: 12px; opacity: 0.6; margin-top: 4px !important; }
@@ -311,7 +324,7 @@ function msNewsTabName() {
 }
 
 async function msFetchNews(tickers) {
-    const params = new URLSearchParams({ limit: '5' });
+    const params = new URLSearchParams({ limit: '20' });
     if (tickers.length) params.set('tickers', tickers.join(','));
 
     const res = await fetchWithTimeout(
@@ -325,7 +338,12 @@ async function msFetchNews(tickers) {
     const data = await res.json();
 
     return (Array.isArray(data.items) ? data.items : [])
-        .filter(a => a && typeof a.title === 'string' && msSafeHref(a.url));
+        .filter(a =>
+            a &&
+            typeof a.title === 'string' &&
+            msSafeHref(a.url) &&
+            msSafeHref(a.image)
+        );
 }
 
 async function msLoadNews(market) {
@@ -349,13 +367,13 @@ async function msLoadNews(market) {
         let items = tickers.length ? await msFetchNews(tickers) : [];
 
         // Not enough? top up with general market news
-        if (items.length < 2) {
+        if (items.length < 3) {
             const general = await msFetchNews([]);
             const ids = new Set(items.map(a => a.id));
             items = items.concat(general.filter(a => !ids.has(a.id)));
         }
 
-        entry.items = items.slice(0, 2);
+        entry.items = items.slice(0, 3);
         entry.at = Date.now();
 
     } catch (err) {
@@ -422,11 +440,14 @@ function msNewsSectionHtml(market) {
             </button>`;
 
     } else {
-        // Headline 1 in full; headline 2 faded and blurred with the
-        // See more button resting on it
-        body = msNewsItemHtml(news[0], true) + `
+        // Every headline in full except the last: that one is faded and
+        // blurred with the See more button resting on it
+        const lead = news.slice(0, -1);
+        const last = news[news.length - 1];
+
+        body = lead.map(n => msNewsItemHtml(n, true)).join('') + `
             <div class="ms-news-fade" data-action="news">
-                ${msNewsItemHtml(news[1], false)}
+                ${msNewsItemHtml(last, false)}
                 <div class="ms-news-blur"></div>
                 <button type="button" class="ms-news-pill" data-action="news">
                     See more
@@ -692,7 +713,7 @@ function renderMarketScreen() {
                         </span>
                     </p>
 
-                    ${sold.map(s => {
+                    ${sold.map((s, i) => {
                         const qty = Number(s.quantity) || 0;
                         const buy = Number(s.buyPrice) || 0;
                         const sell = Number(s.sellPrice) || 0;
@@ -700,9 +721,10 @@ function renderMarketScreen() {
                         const pct = buy > 0 ? ((sell - buy) / buy) * 100 : 0;
 
                         return `
-                            <div class="ms-sold-item">
-                                <div>
-                                    <p class="ms-row-ticker">${escapeHtml(s.ticker)}</p>
+                            <div class="ms-sold-item stock-item">
+                                ${stockAvatarHtml(s, i)}
+                                <div class="ms-row-info stock-info">
+                                    <p class="ms-row-ticker stock-ticker">${escapeHtml(s.ticker)}</p>
                                     <p class="ms-row-sub">
                                         ${qty} shares · ${sign}${formatNumber(buy)}
                                         to ${sign}${formatNumber(sell)}
