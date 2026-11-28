@@ -32,6 +32,12 @@ function ensureMarketScreenStyles() {
         }
         .ms-screen.active { display: flex; }
 
+        /* Floating Tools stay reachable while this screen is open.
+           Stays below the app's popups (they sit at 9999 and up). */
+        body:has(#marketScreen.active) #floatingToolsSphere {
+            z-index: 5100 !important;
+        }
+
         .ms-top {
             display: flex;
             align-items: center;
@@ -214,17 +220,226 @@ function ensureMarketScreenStyles() {
         }
 
         .ms-empty { text-align: center; padding: 40px 0; opacity: 0.7; }
+
+        /* News row with thumbnail */
+        .ms-news-row { display: flex; gap: 12px; align-items: flex-start; }
+        .ms-news-text { flex: 1; min-width: 0; }
+        .ms-news-thumb {
+            width: 72px;
+            height: 72px;
+            border-radius: 10px;
+            object-fit: cover;
+            flex-shrink: 0;
+            background: rgba(128, 128, 128, 0.2);
+        }
+
+        /* Headline 2: faded + blurred, See more resting on it */
+        .ms-news-fade {
+            position: relative;
+            max-height: 112px;
+            overflow: hidden;
+            cursor: pointer;
+        }
+        .ms-news-fade .ms-news-item { border-bottom: 0; }
+        .ms-news-blur {
+            position: absolute;
+            inset: 0;
+            -webkit-backdrop-filter: blur(6px);
+            backdrop-filter: blur(6px);
+            -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 75%);
+            mask-image: linear-gradient(to bottom, transparent 0%, #000 75%);
+            pointer-events: none;
+        }
+        .ms-news-fade::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(to bottom, transparent 5%, var(--ms-bg, #fff) 92%);
+            pointer-events: none;
+        }
+        .ms-news-pill {
+            position: absolute;
+            left: 50%;
+            bottom: 10px;
+            transform: translateX(-50%);
+            z-index: 2;
+            padding: 9px 22px;
+            border-radius: 999px;
+            border: 1px solid rgba(128, 128, 128, 0.4);
+            background: var(--ms-bg, #fff);
+            color: inherit;
+            font: inherit;
+            font-weight: 600;
+            font-size: 14px;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+            cursor: pointer;
+        }
     `;
     document.head.appendChild(style);
 }
 
 
-/* ---------- News hook ----------
-   No news source yet. When you have one, return items like:
-   { title, source, url, date }  and the section fills itself. */
+/* ---------- News (uses your existing /api/news endpoint) ---------- */
 
-function getMarketNews(market) {
-    return [];
+const marketNewsCache = {};              // market -> { items, at, loading }
+const MS_NEWS_FRESH_MS = 5 * 60 * 1000;
+
+function msSafeHref(value) {
+    try {
+        const url = new URL(value);
+        if (url.protocol !== 'https:' || !url.hostname ||
+            url.username || url.password) return null;
+        return url.href;
+    } catch (e) {
+        return null;
+    }
+}
+
+function msTimeAgo(timestamp) {
+    const mins = Math.max(1, Math.round((Date.now() - timestamp) / 60000));
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    return `${Math.round(hrs / 24)}d ago`;
+}
+
+// The news tab's name, read from the page (news.js lives inside it)
+function msNewsTabName() {
+    const list = document.getElementById('news-list');
+    const tab = list && list.closest('.tab-content');
+    return tab && tab.id ? tab.id.replace(/Tab$/, '') : 'news';
+}
+
+async function msFetchNews(tickers) {
+    const params = new URLSearchParams({ limit: '5' });
+    if (tickers.length) params.set('tickers', tickers.join(','));
+
+    const res = await fetchWithTimeout(
+        `${API_BASE}/news?${params.toString()}`,
+        { credentials: 'omit', headers: { Accept: 'application/json' } },
+        10000
+    );
+
+    if (!res.ok) throw new Error(`News ${res.status}`);
+
+    const data = await res.json();
+
+    return (Array.isArray(data.items) ? data.items : [])
+        .filter(a => a && typeof a.title === 'string' && msSafeHref(a.url));
+}
+
+async function msLoadNews(market) {
+
+    const entry = marketNewsCache[market] ||
+        (marketNewsCache[market] = { items: null, at: 0, loading: false });
+
+    if (entry.loading) return;
+    if (entry.items && Date.now() - entry.at < MS_NEWS_FRESH_MS) return;
+
+    entry.loading = true;
+
+    try {
+
+        // News about the stocks you hold in this market first
+        const tickers = msHoldings(market)
+            .map(r => String(r.stock.ticker).toUpperCase())
+            .filter(t => /^[A-Z0-9]{1,15}$/.test(t))
+            .slice(0, 20);
+
+        let items = tickers.length ? await msFetchNews(tickers) : [];
+
+        // Not enough? top up with general market news
+        if (items.length < 2) {
+            const general = await msFetchNews([]);
+            const ids = new Set(items.map(a => a.id));
+            items = items.concat(general.filter(a => !ids.has(a.id)));
+        }
+
+        entry.items = items.slice(0, 2);
+        entry.at = Date.now();
+
+    } catch (err) {
+        console.error('[Market screen] news failed:', err);
+        entry.items = entry.items || [];
+        entry.at = Date.now() - MS_NEWS_FRESH_MS + 30000;  // retry in 30s
+    } finally {
+        entry.loading = false;
+    }
+
+    const screen = document.getElementById('marketScreen');
+
+    if (screen && screen.classList.contains('active') &&
+        marketScreenMarket === market) {
+        renderMarketScreen();
+    }
+}
+
+function msNewsItemHtml(n, asLink) {
+
+    const href = msSafeHref(n.url);
+    const img = msSafeHref(n.image);
+
+    const meta =
+        escapeHtml(String(n.source || 'News')) +
+        (n.publishedAt ? ' · ' + msTimeAgo(Number(n.publishedAt)) : '');
+
+    const inner = `
+        <div class="ms-news-row">
+            <div class="ms-news-text">
+                <p class="ms-news-title">${escapeHtml(n.title)}</p>
+                <p class="ms-news-meta">${meta}</p>
+            </div>
+            ${img
+                ? `<img class="ms-news-thumb" src="${escapeHtml(img)}" alt=""
+                        loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+                : ''}
+        </div>
+    `;
+
+    return asLink
+        ? `<a class="ms-news-item" href="${escapeHtml(href)}" target="_blank"
+              rel="noopener noreferrer nofollow">${inner}</a>`
+        : `<div class="ms-news-item">${inner}</div>`;
+}
+
+function msNewsSectionHtml(market) {
+
+    const entry = marketNewsCache[market];
+    const news = (entry && entry.items) || [];
+
+    let body;
+
+    if (!entry || entry.items === null) {
+        body = '<p class="ms-news-empty">Loading headlines…</p>';
+
+    } else if (news.length === 0) {
+        body = '<p class="ms-news-empty">No headlines right now.</p>';
+
+    } else if (news.length === 1) {
+        body = msNewsItemHtml(news[0], true) + `
+            <button type="button" class="ms-news-more" data-action="news">
+                See more
+            </button>`;
+
+    } else {
+        // Headline 1 in full; headline 2 faded and blurred with the
+        // See more button resting on it
+        body = msNewsItemHtml(news[0], true) + `
+            <div class="ms-news-fade" data-action="news">
+                ${msNewsItemHtml(news[1], false)}
+                <div class="ms-news-blur"></div>
+                <button type="button" class="ms-news-pill" data-action="news">
+                    See more
+                </button>
+            </div>`;
+    }
+
+    return `
+        <div class="ms-section-head">
+            <h3>News</h3>
+        </div>
+        ${body}
+    `;
 }
 
 
@@ -296,6 +511,14 @@ function openMarketModal(market) {
         document.body.appendChild(screen);
 
         screen.addEventListener('click', onMarketScreenClick);
+
+        // A broken thumbnail disappears so the headline stays text-only
+        screen.addEventListener('error', e => {
+            if (e.target.classList &&
+                e.target.classList.contains('ms-news-thumb')) {
+                e.target.remove();
+            }
+        }, true);
         screen.addEventListener('change', e => {
             if (e.target.matches('.ms-sort')) {
                 marketScreenSort = e.target.value;
@@ -309,6 +532,7 @@ function openMarketModal(market) {
     marketScreenShowSold = false;
 
     renderMarketScreen();
+    msLoadNews(market);
 
     screen.classList.add('active');
     trackModalOpen('marketScreen');   // Back button closes it
@@ -504,31 +728,7 @@ function renderMarketScreen() {
         `;
     }
 
-    // News (2 headlines + See more)
-    const news = getMarketNews(market);
-
-    const newsHtml = `
-        <div class="ms-section-head">
-            <h3>News</h3>
-        </div>
-        ${news.length ? news.slice(0, 2).map(n => `
-            <div class="ms-news-item">
-                <a href="${escapeHtml(n.url || '#')}" target="_blank" rel="noopener">
-                    <p class="ms-news-title">${escapeHtml(n.title)}</p>
-                    <p class="ms-news-meta">
-                        ${escapeHtml(n.source || '')}
-                        ${n.date ? ' · ' + escapeHtml(formatDate(n.date)) : ''}
-                    </p>
-                </a>
-            </div>
-        `).join('') + `
-            <button type="button" class="ms-news-more" data-action="news">
-                See more
-            </button>
-        ` : `
-            <p class="ms-news-empty">Market headlines are coming soon.</p>
-        `}
-    `;
+    const newsHtml = msNewsSectionHtml(market);
 
     screen.innerHTML = `
         <div class="ms-top">
@@ -653,8 +853,8 @@ function onMarketScreenClick(e) {
             break;
 
         case 'news':
-            // Hook up to your news page when it exists
-            showToast('News page coming soon', 'warning');
+            closeMarketScreen();
+            switchTab(msNewsTabName());
             break;
     }
 }
