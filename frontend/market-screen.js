@@ -10,6 +10,7 @@
 let marketScreenMarket = null;   // 'NGX' | 'US' while the screen is open
 let marketScreenSort = 'value';  // value | return | az
 let marketScreenOpenRow = null;  // ticker whose action row is open
+let marketScreenShowSold = false; // sold history expanded on this screen
 
 
 /* ---------- Styles ---------- */
@@ -26,8 +27,8 @@ function ensureMarketScreenStyles() {
             inset: 0;
             z-index: 5000;
             flex-direction: column;
-            background: var(--bg-color, var(--card-bg, #0f1115));
-            color: var(--text-color, #fff);
+            background: var(--ms-bg, #fff);
+            color: var(--ms-fg, #111);
         }
         .ms-screen.active { display: flex; }
 
@@ -58,10 +59,10 @@ function ensureMarketScreenStyles() {
         }
 
         /* Amount */
-        .ms-amount { padding: 14px 0 18px; }
+        .ms-amount { padding: 18px 0 22px; text-align: center; }
         .ms-amount-value {
             margin: 0;
-            font-size: 40px;
+            font-size: 48px;
             font-weight: 700;
             letter-spacing: -0.02em;
             line-height: 1.1;
@@ -123,7 +124,30 @@ function ensureMarketScreenStyles() {
             padding: 12px 0;
             cursor: pointer;
         }
+        /* Rows reuse the app's stock-item classes so logos.js finds them;
+           this strips the card look those classes add elsewhere */
+        .ms-row-main.stock-item {
+            background: none;
+            border: 0;
+            box-shadow: none;
+            border-radius: 0;
+            margin: 0;
+            padding: 12px 0;
+        }
         .ms-row-main .stock-avatar { flex-shrink: 0; }
+
+        /* Sold history */
+        .ms-sold { margin-top: 6px; }
+        .ms-sold-summary { margin: 0 0 6px; font-size: 13px; opacity: 0.75; }
+        .ms-sold-item {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 12px 0;
+            border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+        }
+        .ms-sold-item p { margin: 0; }
+        .ms-sold-item .ms-sold-right { text-align: right; flex-shrink: 0; }
         .ms-row-info { flex: 1; min-width: 0; }
         .ms-row-info p { margin: 0; }
         .ms-row-ticker { font-size: 15px; font-weight: 600; }
@@ -232,6 +256,31 @@ const msSigned = n => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
 const msClass = n => (n >= 0 ? 'ms-positive' : 'ms-negative');
 
 
+/* ---------- Theme: copy the app's real colors (light or dark) ---------- */
+
+function msApplyTheme(screen) {
+
+    const isClear = c =>
+        !c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)';
+
+    // Walk from the page content up to <html> and take the first real background
+    const start =
+        document.querySelector('.tab-content.active') || document.body;
+
+    let bg = '';
+
+    for (let el = start; el; el = el.parentElement) {
+        const c = getComputedStyle(el).backgroundColor;
+        if (!isClear(c)) { bg = c; break; }
+    }
+
+    const fg = getComputedStyle(document.body).color;
+
+    screen.style.setProperty('--ms-bg', bg || '#fff');
+    screen.style.setProperty('--ms-fg', fg || '#111');
+}
+
+
 /* ---------- Open / close ---------- */
 
 function openMarketModal(market) {
@@ -257,6 +306,7 @@ function openMarketModal(market) {
 
     marketScreenMarket = market;
     marketScreenOpenRow = null;
+    marketScreenShowSold = false;
 
     renderMarketScreen();
 
@@ -277,6 +327,8 @@ function renderMarketScreen() {
 
     const screen = document.getElementById('marketScreen');
     if (!screen || !marketScreenMarket) return;
+
+    msApplyTheme(screen);
 
     const market = marketScreenMarket;
     const sign = market === 'US' ? '$' : '₦';
@@ -351,11 +403,11 @@ function renderMarketScreen() {
         return `
             <div class="ms-row ${open ? 'open' : ''}" data-ticker="${t}">
 
-                <div class="ms-row-main" data-action="toggle">
+                <div class="ms-row-main stock-item" data-action="toggle">
                     ${stockAvatarHtml(s, i)}
 
-                    <div class="ms-row-info">
-                        <p class="ms-row-ticker">${t}</p>
+                    <div class="ms-row-info stock-info">
+                        <p class="ms-row-ticker stock-ticker">${t}</p>
                         <p class="ms-row-sub">
                             ${r.qty} shares @ ${sign}${formatNumber(r.buy)}
                         </p>
@@ -386,6 +438,71 @@ function renderMarketScreen() {
             <p>No ${market === 'US' ? 'US' : 'NGX'} holdings yet</p>
         </div>
     `;
+
+    // Sold history for THIS market only, shown right on this screen
+    let soldHtml = '';
+
+    if (marketScreenShowSold) {
+
+        const sold = (state.sold.stocks || [])
+            .filter(s => s.market === market);
+
+        const realised = sold.reduce(
+            (sum, s) =>
+                sum + ((Number(s.sellPrice) || 0) - (Number(s.buyPrice) || 0)) *
+                      (Number(s.quantity) || 0),
+            0
+        );
+
+        soldHtml = `
+            <div class="ms-sold" id="msSold">
+                <div class="ms-section-head">
+                    <h3>Sold stocks</h3>
+                </div>
+
+                ${sold.length ? `
+                    <p class="ms-sold-summary">
+                        Total
+                        <span class="${msClass(realised)}">
+                            ${realised >= 0 ? '+' : '-'}${sign}${formatNumber(Math.abs(realised))}
+                        </span>
+                    </p>
+
+                    ${sold.map(s => {
+                        const qty = Number(s.quantity) || 0;
+                        const buy = Number(s.buyPrice) || 0;
+                        const sell = Number(s.sellPrice) || 0;
+                        const gain = (sell - buy) * qty;
+                        const pct = buy > 0 ? ((sell - buy) / buy) * 100 : 0;
+
+                        return `
+                            <div class="ms-sold-item">
+                                <div>
+                                    <p class="ms-row-ticker">${escapeHtml(s.ticker)}</p>
+                                    <p class="ms-row-sub">
+                                        ${qty} shares · ${sign}${formatNumber(buy)}
+                                        to ${sign}${formatNumber(sell)}
+                                    </p>
+                                </div>
+                                <div class="ms-sold-right">
+                                    <p class="ms-row-value ${msClass(gain)}">
+                                        ${gain >= 0 ? '+' : '-'}${sign}${formatNumber(Math.abs(gain))}
+                                    </p>
+                                    <p class="ms-row-return ${msClass(gain)}">
+                                        ${msSigned(pct)}
+                                    </p>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                ` : `
+                    <p class="ms-news-empty">
+                        No ${market === 'US' ? 'US' : 'NGX'} stocks sold yet.
+                    </p>
+                `}
+            </div>
+        `;
+    }
 
     // News (2 headlines + See more)
     const news = getMarketNews(market);
@@ -456,9 +573,11 @@ function renderMarketScreen() {
                     Add holding
                 </button>
                 <button type="button" class="ms-btn-sold" data-action="sold">
-                    Sold history
+                    ${marketScreenShowSold ? 'Hide sold history' : 'Sold history'}
                 </button>
             </div>
+
+            ${soldHtml}
 
             ${newsHtml}
 
@@ -524,8 +643,13 @@ function onMarketScreenClick(e) {
         }
 
         case 'sold':
-            closeMarketScreen();
-            switchTab('sold');
+            marketScreenShowSold = !marketScreenShowSold;
+            renderMarketScreen();
+
+            if (marketScreenShowSold) {
+                const target = document.getElementById('msSold');
+                if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
             break;
 
         case 'news':
