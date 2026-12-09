@@ -10037,3 +10037,103 @@ async function addSampleStock() {
         showToast('Could not add the sample stock', 'error');
     }
 }
+
+
+
+
+
+
+
+
+
+/* ============================================
+   QUICK ACTIONS USED BY THE MARKET CALENDAR
+   Paste this block into app.js directly ABOVE the line:
+       function favKey(ticker, market) {
+   ============================================ */
+
+// Tickers added from the calendar that the next server refresh may not list yet
+const calendarWatchAdded = new Set();
+const calendarWatchPending = new Set();
+
+function isOnWatchlist(ticker, market) {
+
+    const key = favKey(ticker, market);
+
+    const inState = (state.watchlist.stocks || []).some(
+        s => favKey(s.ticker, s.market) === key
+    );
+
+    if (inState) {
+        calendarWatchAdded.delete(key);   // the server list has caught up
+        return true;
+    }
+
+    return calendarWatchAdded.has(key);
+}
+
+async function addToWatchlistFromCalendar(ticker, market) {
+
+    ticker = sanitizeTicker(ticker);
+    market = String(market || 'NGX').toUpperCase() === 'US' ? 'US' : 'NGX';
+
+    if (!ticker) return;
+
+    if (!window.GazeAuth?.getUser()) {
+        showToast('Sign in to add stocks to your watchlist', 'warning');
+        return;
+    }
+
+    if (isOnWatchlist(ticker, market)) {
+        showToast(`${ticker} is already on your watchlist`, 'warning');
+        return;
+    }
+
+    const key = favKey(ticker, market);
+
+    if (calendarWatchPending.has(key)) return;   // ignore double taps
+    calendarWatchPending.add(key);
+
+    try {
+
+        const res = await fetch(
+            `${API_BASE}/portfolio/${state.userId}/add-watchlist`,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    ticker,
+                    watchingDuration: '1w',
+                    sector: null,
+                    notes: 'Added from the dividend calendar',
+                    market
+                })
+            }
+        );
+
+        if (!res.ok) {
+            const error = await res.json().catch(() => ({}));
+            showToast(
+                error.message || error.error || 'Failed to add to watchlist',
+                'error'
+            );
+            return;
+        }
+
+        calendarWatchAdded.add(key);
+        haptic(15);
+        showToast(`${ticker} added to watchlist`, 'success');
+
+        fetchAllData({ background: true });
+
+    } catch (err) {
+
+        console.error('Error adding to watchlist from calendar:', err);
+        showToast('Network error. Please try again.', 'error');
+
+    } finally {
+
+        calendarWatchPending.delete(key);
+        document.dispatchEvent(new CustomEvent('gaze:watchlist-changed'));
+    }
+}

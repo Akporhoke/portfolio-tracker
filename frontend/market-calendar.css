@@ -238,3 +238,99 @@ body.calendar-tool-open .portfolio-card,
 body.calendar-tool-open .mini-cards {
     display: none !important;
 }
+
+
+/* ---------- Dividend filters ---------- */
+
+.dv-filters {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.dv-input {
+    width: 100%;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--mc-border);
+    border-radius: 10px;
+    background: var(--bg-main);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 13px;
+    box-sizing: border-box;
+}
+
+.dv-input:focus-visible {
+    outline: 2px solid var(--mc-ngx);
+    outline-offset: 1px;
+}
+
+.dv-chip-row {
+    display: flex;
+    gap: 6px;
+}
+
+.dv-chip {
+    flex: 1;
+    padding: 7px 10px;
+    border: 1px solid var(--mc-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dv-chip.active {
+    border-color: var(--mc-ngx);
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.dv-select-row {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr 0.9fr;
+    gap: 6px;
+}
+
+.dv-count {
+    margin: 0;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.dv-clear {
+    margin-left: 6px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--mc-ngx);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+@media (max-width: 380px) {
+    .dv-select-row { grid-template-columns: 1fr 1fr; }
+    .dv-select-row .dv-input[data-dv-min] { grid-column: 1 / -1; }
+}
+
+.dv-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    margin-top: 8px;
+}
+
+.dv-watched {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--mc-trading-text);
+}

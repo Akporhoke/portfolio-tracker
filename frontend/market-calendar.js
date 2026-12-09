@@ -307,7 +307,8 @@ let provider = apiProvider;
 
         if (state.historySymbol && window.GazeDividends) {
             root.innerHTML = window.GazeDividends.historyHtml(
-                state.historySymbol, state.history, state.historyLoading, state.historyError);
+                state.historySymbol, state.history, state.historyLoading, state.historyError,
+                state.historyMarket);
             return;
         }
 
@@ -327,6 +328,10 @@ let provider = apiProvider;
                    </div>
                    <div class="mc-details" aria-live="polite">${detailsHtml()}</div>`;
 
+        const filterBar = window.GazeDividends && !state.loading && !state.error
+            ? window.GazeDividends.filterBarHtml(state.dividends)
+            : '';
+
         root.innerHTML = `
             <div class="mc-header">
                 <button type="button" class="mc-nav" data-nav="-1" aria-label="Previous month"
@@ -335,6 +340,7 @@ let provider = apiProvider;
                 <button type="button" class="mc-nav" data-nav="1" aria-label="Next month"
                         ${state.offset >= MAX_OFFSET ? 'disabled' : ''}>›</button>
             </div>
+            ${filterBar}
             ${body}`;
     }
 
@@ -345,6 +351,37 @@ let provider = apiProvider;
                 const hist = e.target.closest('[data-history]');
           if (hist) { openHistory(hist.dataset.history, hist.dataset.market); return; }
           if (e.target.closest('[data-history-back]')) { closeHistory(); return; }
+
+        if (window.GazeDividends) {
+            const chip = e.target.closest('[data-dv-market]');
+            if (chip) {
+                window.GazeDividends.setFilter('market', chip.dataset.dvMarket);
+                render();
+                return;
+            }
+            if (e.target.closest('[data-dv-clear]')) {
+                window.GazeDividends.resetFilters();
+                render();
+                return;
+            }
+
+            const watch = e.target.closest('[data-dv-watch]');
+            if (watch) {
+                if (typeof window.addToWatchlistFromCalendar === 'function') {
+                    window.addToWatchlistFromCalendar(watch.dataset.dvWatch, watch.dataset.market);
+                }
+                return;
+            }
+
+            const alertBtn = e.target.closest('[data-dv-alert]');
+            if (alertBtn) {
+                if (typeof window.openAlertForStock === 'function') {
+                    window.openAlertForStock(alertBtn.dataset.dvAlert, alertBtn.dataset.market);
+                }
+                return;
+            }
+        }
+
         const nav = e.target.closest('[data-nav]');
         if (nav) { go(Number(nav.dataset.nav)); return; }
 
@@ -355,10 +392,46 @@ let provider = apiProvider;
         }
     }
 
+    /* Filter inputs: search box, date type, dividend type, minimum amount.
+       render() rebuilds the markup, so the text boxes get their focus and
+       cursor position back afterwards. */
+    function onFilterInput(e) {
+        if (!window.GazeDividends) return;
+        const t = e.target;
+        let name = null;
+        let selector = null;
+
+        if (t.matches('[data-dv-q]')) { name = 'q'; selector = '[data-dv-q]'; }
+        else if (t.matches('[data-dv-min]')) { name = 'min'; selector = '[data-dv-min]'; }
+        else if (t.matches('[data-dv-type]')) { name = 'type'; }
+        else if (t.matches('[data-dv-event]')) { name = 'event'; }
+        if (!name) return;
+
+        const pos = typeof t.selectionStart === 'number' ? t.selectionStart : null;
+        window.GazeDividends.setFilter(name, t.value);
+        render();
+
+        if (selector) {
+            const el = root.querySelector(selector);
+            if (el) {
+                el.focus();
+                if (pos !== null) {
+                    try { el.setSelectionRange(pos, pos); } catch (_) { /* ignore */ }
+                }
+            }
+        }
+    }
+
     function init() {
         root = document.getElementById('marketCalendarRoot');
         if (!root) return;
         root.addEventListener('click', onClick);
+        root.addEventListener('input', onFilterInput);
+
+        // app.js fires this after a stock is added to the watchlist from here
+        document.addEventListener('gaze:watchlist-changed', () => {
+            if (root && !state.loading) render();
+        });
         state.offset = 0;
         state.selected = defaultSelection();
         load();

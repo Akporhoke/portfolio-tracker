@@ -2,6 +2,8 @@
    GAZE — DIVIDEND DATA FOR THE MARKET CALENDAR
    Load BEFORE market-calendar.js
    Reads only from Gaze's own API: /api/dividends
+   Filters run in the browser on the month already loaded,
+   so they never limit which stocks the calendar covers.
    ============================================ */
 
 (function () {
@@ -53,6 +55,116 @@
         payment: 'Payment date'
     };
 
+    /* ---------- Filters (browser only) ---------- */
+
+    const FILTER_DEFAULTS = { market: 'ALL', event: 'ALL', type: 'ALL', q: '', min: '' };
+    const ALLOWED = {
+        market: ['ALL', 'NGX', 'US'],
+        event: ['ALL', 'ex-dividend', 'record', 'payment'],
+        type: ['ALL', 'interim', 'final', 'unknown']
+    };
+    const filters = { ...FILTER_DEFAULTS };
+
+    function setFilter(name, value) {
+        if (ALLOWED[name]) {
+            if (ALLOWED[name].includes(value)) filters[name] = value;
+        } else if (name === 'q') {
+            filters.q = String(value || '').slice(0, 40);
+        } else if (name === 'min') {
+            const v = String(value || '').trim();
+            filters.min = (v === '' || (/^\d*\.?\d*$/.test(v) && v.length <= 10)) ? v : filters.min;
+        }
+    }
+
+    function resetFilters() {
+        Object.assign(filters, FILTER_DEFAULTS);
+    }
+
+    function filtersActive() {
+        return Object.keys(FILTER_DEFAULTS).some((k) => filters[k] !== FILTER_DEFAULTS[k]);
+    }
+
+    function matches(e) {
+        if (filters.market !== 'ALL' && (e.market || 'NGX') !== filters.market) return false;
+        if (filters.event !== 'ALL' && e.eventType !== filters.event) return false;
+        if (filters.type !== 'ALL' && (e.dividendType || 'unknown') !== filters.type) return false;
+
+        if (filters.min !== '') {
+            const min = Number(filters.min);
+            if (Number.isFinite(min) && min > 0) {
+                const amt = Number(e.dividendPerShare);
+                if (!Number.isFinite(amt) || amt < min) return false;
+            }
+        }
+
+        const q = filters.q.trim().toLowerCase();
+        if (q) {
+            const hay = `${e.symbol || ''} ${e.companyName || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    }
+
+    function applyFilters(list) {
+        return Array.isArray(list) ? list.filter(matches) : [];
+    }
+
+    function countText(byDate) {
+        let total = 0;
+        let shown = 0;
+        Object.values(byDate || {}).forEach((list) => {
+            if (!Array.isArray(list)) return;
+            total += list.length;
+            shown += list.filter(matches).length;
+        });
+        if (total === 0) return '';
+        if (shown === 0) return 'No dividend dates match your filters this month.';
+        return filtersActive()
+            ? `Showing ${shown} of ${total} dividend dates this month`
+            : `${total} dividend dates this month`;
+    }
+
+    function filterBarHtml(byDate) {
+        const chip = (id, label) =>
+            `<button type="button" class="dv-chip${filters.market === id ? ' active' : ''}"
+                     data-dv-market="${id}" aria-pressed="${filters.market === id}">${label}</button>`;
+        const opt = (group, value, label) =>
+            `<option value="${value}"${filters[group] === value ? ' selected' : ''}>${label}</option>`;
+        const count = countText(byDate);
+
+        return `
+            <div class="dv-filters">
+                <input type="search" class="dv-input" data-dv-q placeholder="Search symbol or company"
+                       value="${esc(filters.q)}" maxlength="40" autocomplete="off"
+                       aria-label="Search dividends by symbol or company">
+                <div class="dv-chip-row">
+                    ${chip('ALL', 'All')}
+                    ${chip('NGX', '🇳🇬 NGX')}
+                    ${chip('US', '🇺🇸 US')}
+                </div>
+                <div class="dv-select-row">
+                    <select class="dv-input" data-dv-event aria-label="Date type">
+                        ${opt('event', 'ALL', 'All dates')}
+                        ${opt('event', 'ex-dividend', 'Ex-dividend only')}
+                        ${opt('event', 'record', 'Record date only')}
+                        ${opt('event', 'payment', 'Payment date only')}
+                    </select>
+                    <select class="dv-input" data-dv-type aria-label="Dividend type">
+                        ${opt('type', 'ALL', 'Any type')}
+                        ${opt('type', 'interim', 'Interim')}
+                        ${opt('type', 'final', 'Final')}
+                        ${opt('type', 'unknown', 'Type not stated')}
+                    </select>
+                    <input type="text" inputmode="decimal" class="dv-input" data-dv-min
+                           placeholder="Min / share" value="${esc(filters.min)}" maxlength="10"
+                           aria-label="Minimum dividend per share">
+                </div>
+                ${count || filtersActive() ? `
+                <p class="dv-count">${esc(count)}${filtersActive()
+                    ? ' <button type="button" class="dv-clear" data-dv-clear>Clear filters</button>' : ''}</p>` : ''}
+            </div>`;
+    }
+
     /* ---------- Data ---------- */
 
     async function fetchMonth(y, m) {
@@ -86,14 +198,42 @@
     /* ---------- Rendering pieces ---------- */
 
     function markHtml(list) {
-        return list && list.length
+        const shown = applyFilters(list);
+        return shown.length
             ? '<span class="dv-mark" title="Dividend event"></span>'
             : '';
     }
 
     function ariaText(list) {
-        if (!list || !list.length) return '';
-        return `, ${list.length} dividend event${list.length > 1 ? 's' : ''}`;
+        const shown = applyFilters(list);
+        if (!shown.length) return '';
+        return `, ${shown.length} dividend event${shown.length > 1 ? 's' : ''}`;
+    }
+
+    /* ---------- Quick actions (need app.js helpers; hidden if missing) ---------- */
+
+    function actionsHtml(symbol, market) {
+        const sym = esc(symbol);
+        const mk = esc(market || 'NGX');
+        const canAdd = typeof window.addToWatchlistFromCalendar === 'function';
+        const watched = canAdd && typeof window.isOnWatchlist === 'function'
+            && window.isOnWatchlist(symbol, market || 'NGX');
+        const canAlert = typeof window.openAlertForStock === 'function';
+
+        return `
+            <div class="dv-actions">
+                <button type="button" class="dv-link" data-history="${sym}" data-market="${mk}">
+                    Dividend history
+                </button>
+                ${canAdd
+                    ? (watched
+                        ? '<span class="dv-watched">✓ On watchlist</span>'
+                        : `<button type="button" class="dv-link" data-dv-watch="${sym}" data-market="${mk}">+ Watchlist</button>`)
+                    : ''}
+                ${canAlert
+                    ? `<button type="button" class="dv-link" data-dv-alert="${sym}" data-market="${mk}">Set alert</button>`
+                    : ''}
+            </div>`;
     }
 
     function eventCardHtml(e) {
@@ -115,10 +255,7 @@
                 <p class="dv-meta">${esc(meta)}</p>
                 <p class="mc-type">${esc(dates)}</p>
                 ${e.rawDeclaredText ? `<p class="mc-type">Provider note: ${esc(e.rawDeclaredText)}</p>` : ''}
-                <button type="button" class="dv-link"
-                        data-history="${esc(e.symbol)}" data-market="${esc(e.market || 'NGX')}">
-                    View dividend history
-                </button>
+                ${actionsHtml(e.symbol, e.market)}
             </div>`;
     }
 
@@ -129,14 +266,15 @@
                         <p class="dv-empty">Dividend data is unavailable right now.</p>
                     </div>`;
         }
-        if (!list || !list.length) return '';
+        const shown = applyFilters(list);
+        if (!shown.length) return '';
         return `<div class="dv-section">
                     <h4 class="dv-heading">Dividends</h4>
-                    ${list.map(eventCardHtml).join('')}
+                    ${shown.map(eventCardHtml).join('')}
                 </div>`;
     }
 
-    function historyHtml(symbol, records, loading, failed) {
+    function historyHtml(symbol, records, loading, failed, market) {
         let body;
         if (loading) {
             body = '<p class="mc-status-msg">Loading dividend history…</p>';
@@ -166,8 +304,9 @@
                 <h3 class="mc-title">${esc(symbol)}</h3>
                 <span style="width:36px"></span>
             </div>
+            ${actionsHtml(symbol, market).replace(/<button[^>]*data-history[^>]*>[\s\S]*?<\/button>/, '')}
             ${body}
-            <p class="dv-note">Dividend data comes from third-party providers (Kobo Terminal for NGX, Twelve Data for US) and may be incomplete or change. Confirm dates with the company or your broker.</p>`;
+            <p class="dv-note">Dividend data comes from third-party providers (Kobo Terminal for NGX, Alpha Vantage for US) and may be incomplete or change. Confirm dates with the company or your broker.</p>`;
     }
 
     window.GazeDividends = {
@@ -176,6 +315,9 @@
         markHtml,
         ariaText,
         sectionHtml,
-        historyHtml
+        historyHtml,
+        filterBarHtml,
+        setFilter,
+        resetFilters
     };
 })();
