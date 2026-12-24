@@ -5,6 +5,7 @@ const Portfolio = require('../models/portfolio');
 const FreedomProfile = require('../models/FreedomProfile');
 const quoteStore = require('../services/quoteStore');
 const calendarService = require('../services/marketCalendarService');
+const { getFxRates } = require('../utils/exchangeRate');
 const { valueHoldings, calculateFreedom } = require('../utils/freedomCalc');
 
 const FIELDS = ['monthlySpend', 'debt', 'outsideSavings', 'monthlyInvest', 'targetYear', 'rate'];
@@ -36,9 +37,18 @@ async function getHoldings(userId) {
     });
 }
 
+async function getUsdNgn() {
+    try {
+        return (await getFxRates()).usdToNgn;
+    } catch (error) {
+        console.error('[freedom] FX rate unavailable:', error.message);
+        return null; // US holdings are then listed as not counted
+    }
+}
+
 async function buildResponse(profile) {
     const value = valueHoldings(
-        await getHoldings(profile.userId), process.env.USD_NGN_RATE);
+        await getHoldings(profile.userId), await getUsdNgn());
     return {
         profile,
         result: calculateFreedom({ ...profile, holdingsValue: value.total }),

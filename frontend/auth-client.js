@@ -104,9 +104,11 @@
   }
 
   function isPrivatePortfolioUrl(u) {
-    return !!u && u.origin === location.origin &&
-      (u.pathname === PORTFOLIO_PREFIX || u.pathname.indexOf(PORTFOLIO_PREFIX + '/') === 0) &&
-      !PUBLIC_PORTFOLIO.test(u.pathname);
+    if (!u || u.origin !== location.origin) return false;
+    if (PUBLIC_PORTFOLIO.test(u.pathname)) return false;
+    return [PORTFOLIO_PREFIX, '/api/freedom'].some(function(prefix) {
+      return u.pathname === prefix || u.pathname.indexOf(prefix + '/') === 0;
+    });
   }
 
   // The app was written for one hardcoded user ("user-1"): swap in the logged-in user's id.
