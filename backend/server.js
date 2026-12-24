@@ -100,6 +100,7 @@ app.use(
     adminStatusRoutes,
     portfolioRoutes
 );
+app.use('/api/freedom', portfolioGuard, require('./routes/freedom'));
 app.use('/api/stocks', stockRoutes);                                          // public market data
 app.use('/api/market-calendar', marketCalendarRoutes);
 app.use('/api/scheduler', requireRole('admin'), schedulerRoutes);             // admin only

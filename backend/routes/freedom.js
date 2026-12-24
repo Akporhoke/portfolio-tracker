@@ -1,0 +1,84 @@
+// Mount ONLY behind the same login/ownership guard as your portfolio routes.
+const express = require('express');
+const router = express.Router();
+const Portfolio = require('../models/portfolio');
+const FreedomProfile = require('../models/FreedomProfile');
+const quoteStore = require('../services/quoteStore');
+const calendarService = require('../services/marketCalendarService');
+const { valueHoldings, calculateFreedom } = require('../utils/freedomCalc');
+
+const FIELDS = ['monthlySpend', 'debt', 'outsideSavings', 'monthlyInvest', 'targetYear', 'rate'];
+
+async function getHoldings(userId) {
+    const portfolio = await Portfolio.findOne({ userId }).lean();
+    const stocks = (portfolio && portfolio.stocks) || [];
+    const quotes = await quoteStore.getStoredQuotes(
+        stocks.map(s => ({ ticker: s.ticker, market: s.market })));
+
+    const states = {};
+    for (const market of new Set(stocks.map(s => s.market))) {
+        states[market] = await calendarService.getMarketState(market);
+    }
+
+    return stocks.map(s => {
+        const quote = quotes.get(`${s.ticker}|${s.market}`);
+        const fresh = quote && Number(quote.price) > 0;
+        const status = fresh
+            ? calendarService.assessQuote(s.market, quote, states[s.market]).status
+            : 'stale';
+        return {
+            ticker: s.ticker,
+            market: s.market,
+            quantity: s.quantity,
+            price: fresh ? Number(quote.price) : s.currentPrice,
+            stale: status === 'stale'
+        };
+    });
+}
+
+async function buildResponse(profile) {
+    const value = valueHoldings(
+        await getHoldings(profile.userId), process.env.USD_NGN_RATE);
+    return {
+        profile,
+        result: calculateFreedom({ ...profile, holdingsValue: value.total }),
+        missingPrices: value.missing,
+        stalePrices: value.stale
+    };
+}
+
+router.get('/:userId', async (req, res) => {
+    try {
+        const profile = await FreedomProfile.findOne({ userId: req.params.userId }).lean();
+        if (!profile) return res.json({ profile: null, result: null });
+        res.json(await buildResponse(profile));
+    } catch (error) {
+        console.error('[GET freedom]', error);
+        res.status(500).json({ error: 'Failed to load Freedom Number' });
+    }
+});
+
+router.put('/:userId', async (req, res) => {
+    try {
+        const update = { lastConfirmedAt: new Date() };
+        for (const key of FIELDS) {
+            if (req.body[key] !== undefined) update[key] = req.body[key];
+        }
+
+        const { userId } = req.params;
+        const doc = (await FreedomProfile.findOne({ userId }))
+            || new FreedomProfile({ userId });
+        doc.set(update);
+        await doc.save();
+
+        res.json(await buildResponse(doc.toObject()));
+    } catch (error) {
+        if (error.name === 'ValidationError') {
+            return res.status(400).json({ error: 'Check the values you entered' });
+        }
+        console.error('[PUT freedom]', error);
+        res.status(500).json({ error: 'Failed to save' });
+    }
+});
+
+module.exports = router;
