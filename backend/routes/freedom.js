@@ -8,6 +8,10 @@ const calendarService = require('../services/marketCalendarService');
 const { getFxRates } = require('../utils/exchangeRate');
 const { valueHoldings, calculateFreedom } = require('../utils/freedomCalc');
 
+const Dividend = require('../models/Dividend');
+const { upcomingDividends } = require('../utils/dividendCalc');
+const { confirmDividend } = require('../services/dividendConfirm');
+
 const FIELDS = ['monthlySpend', 'debt', 'outsideSavings', 'monthlyInvest', 'targetYear', 'rate'];
 
 async function getHoldings(userId) {
@@ -65,6 +69,34 @@ router.get('/:userId', async (req, res) => {
     } catch (error) {
         console.error('[GET freedom]', error);
         res.status(500).json({ error: 'Failed to load Freedom Number' });
+    }
+});
+
+router.get('/:userId/upcoming', async (req, res) => {
+    try {
+        const portfolio = await Portfolio.findOne({ userId: req.params.userId }).lean();
+        const stocks = (portfolio && portfolio.stocks) || [];
+        const dayOf = date => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' })
+            .format(new Date(date));
+        const today = dayOf(new Date());
+
+        const records = await Dividend.find({
+            symbol: { $in: stocks.map(s => s.ticker) },
+            $or: [{ paymentDate: { $gte: today } }, { paymentDate: null, exDividendDate: { $gte: today } }]
+        }).lean();
+
+        const items = [];
+        for (const { record, ...item } of upcomingDividends(stocks, records, today, dayOf)) {
+            if (await confirmDividend(record) === 'mismatch') {
+                console.warn('[freedom] dividend mismatch hidden:', record.symbol, record.exDividendDate);
+                continue;
+            }
+            items.push(item);
+        }
+        res.json({ today, items });
+    } catch (error) {
+        console.error('[GET freedom upcoming]', error);
+        res.status(500).json({ error: 'Failed to load dividends' });
     }
 });
 

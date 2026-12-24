@@ -19,29 +19,63 @@
     const button = label =>
         `<button type="button" data-act="edit" style="margin-top:10px;padding:10px 14px;border:0;border-radius:10px;background:var(--primary);color:#fff;font:inherit;font-weight:600">${label}</button>`;
     
+    const STEPS = [1, 3, 6, 12, 24, 36, 60, 120, 240];
+    const span = m => m < 12 ? `${m} month${m === 1 ? '' : 's'}` :
+        `${Math.floor(m / 12)} year${m < 24 ? '' : 's'}`;
+    
     function show() {
         const el = card();
         if (!el) return;
         const r = data && data.result;
         
         if (!r) {
-            el.innerHTML = `<strong>Your Freedom Number</strong><p>See how much of your monthly bills your money could cover.</p>${button('Calculate')}`;
+            el.innerHTML = `<strong>How long could your money last?</strong><br>${button('Find out')}`;
         } else {
-            const missing = data.missingPrices.map(escapeHtml).join(', ');
-            const stale = data.stalePrices.map(escapeHtml).join(', ');
+            const spend = data.profile.monthlySpend;
+            const months = r.saved / spend;
+            const next = STEPS.find(m => m > months);
+            const prev = [...STEPS].reverse().find(m => m <= months) || 0;
+            const have = months >= 1 ? span(Math.floor(months)) : `${Math.floor(months * 30)} days`;
+            const skipped = data.missingPrices.map(escapeHtml).join(', ');
+            
             el.innerHTML = `
-                <strong>You are ${r.percent}% free</strong>
-                <progress max="100" value="${Math.min(r.percent, 100)}" style="width:100%"></progress>
-                <p>${naira(r.saved)} of ${naira(r.target)}</p>
-                <p>Covers about ${naira(r.coversMonthly)} of your ${naira(data.profile.monthlySpend)} monthly bills.</p>
-                ${r.nextMilestone ? `<p>${naira(r.amountToNext)} more to reach ${r.nextMilestone}%.</p>` : ''}
-                ${data.profile.debt > 0 ? `<p>Debt to pay off: ${naira(data.profile.debt)}</p>` : ''}
-                ${missing ? `<p>Not counted (no price): ${missing}</p>` : ''}
-                ${stale ? `<p>Price may be old: ${stale}</p>` : ''}
-                <small>Estimate, assuming ${Math.round(data.profile.rate * 1000) / 10}% a year after inflation.</small><br>
+                <div>Your money could cover</div>
+                <div style="font-size:30px;font-weight:700">${have}</div>
+                <div>of your bills</div>
+                ${next ? `
+                <progress max="${next - prev}" value="${months - prev}" style="width:100%;margin-top:10px;accent-color:var(--primary)"></progress>
+                <div><strong>${naira(Math.ceil(next * spend - r.saved))}</strong> more to reach ${span(next)}</div>` : ''}
+                ${skipped ? `<small>Not counted: ${skipped}</small><br>` : ''}
+                <div data-div style="margin-top:10px"></div>
                 ${button('Update')}`;
         }
         el.querySelector('[data-act="edit"]').onclick = edit;
+        if (r) loadDividends(el);
+    }
+    
+    const day = d => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    
+    async function loadDividends(el) {
+        try {
+            const res = await fetch(`${url()}/upcoming`);
+            if (!res.ok) return;
+            const { today, items } = await res.json();
+            const box = el.querySelector('[data-div]');
+            if (!box || !items.length) return;
+            
+            const line = i => {
+                const money = `${i.currency === 'USD' ? '$' : '₦'}${formatNumber(i.amount)}`;
+                const when = !i.paymentDate ? '(date not announced)' :
+                    i.paymentDate === today ? 'due today' : `on ${day(i.paymentDate)}`;
+                const hold = i.holdUntil ? `, if you still hold on ${day(i.holdUntil)}` : '';
+                return `<div>${escapeHtml(i.symbol)}: about <strong>${money}</strong> ${when}${hold}</div>`;
+            };
+            const rest = items.slice(1);
+            box.innerHTML = `<small>Coming up (expected, after estimated tax)</small>${line(items[0])}` +
+                (rest.length ? `<details><summary>${rest.length} more</summary>${rest.map(line).join('')}</details>` : '');
+        } catch (e) {
+            console.error('[freedom] dividends', e);
+        }
     }
     
     function edit() {
@@ -53,19 +87,15 @@
               style="display:block;width:100%;box-sizing:border-box;padding:10px;font:inherit"></label>`;
         
         el.innerHTML = `
-            ${field('monthlySpend', 'Monthly spending (₦)', p.monthlySpend)}
-            ${field('outsideSavings', 'Savings not listed in Gaze (₦)', p.outsideSavings ?? 0)}
-            ${field('debt', 'Debt (₦)', p.debt ?? 0)}
-            ${field('percentRate', 'Yearly return after inflation (%, 1 to 10)', p.rate ? p.rate * 100 : 3)}
+            ${field('monthlySpend', 'What do you spend in a month? (₦)', p.monthlySpend)}
+            ${field('outsideSavings', 'Savings outside Gaze (₦)', p.outsideSavings ?? 0)}
             ${button('Save').replace('"edit"', '"save"')}`;
         
         el.querySelector('[data-act="save"]').onclick = async () => {
             const read = n => Number(el.querySelector(`[name="${n}"]`).value);
             const body = {
                 monthlySpend: read('monthlySpend'),
-                outsideSavings: read('outsideSavings'),
-                debt: read('debt'),
-                rate: read('percentRate') / 100
+                outsideSavings: read('outsideSavings')
             };
             try {
                 const res = await fetch(url(), {
