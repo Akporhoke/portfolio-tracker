@@ -29,24 +29,33 @@
         const r = data && data.result;
         
         if (!r) {
-            el.innerHTML = `<strong>How long could your money last?</strong><br>${button('Find out')}`;
+            el.innerHTML = `<strong>How free are you?</strong>
+                <div>See how much of your bills your money can already cover.</div>${button('Find out')}`;
         } else {
             const spend = data.profile.monthlySpend;
+            const savings = data.profile.outsideSavings || 0;
             const months = r.saved / spend;
             const next = STEPS.find(m => m > months);
-            const prev = [...STEPS].reverse().find(m => m <= months) || 0;
             const have = months >= 1 ? span(Math.floor(months)) : `${Math.floor(months * 30)} days`;
+            const gain = data.stocksGain;
+            const change = gain ? ` (${gain > 0 ? 'up' : 'down'} ${naira(Math.abs(gain))} since you bought)` : '';
             const skipped = data.missingPrices.map(escapeHtml).join(', ');
+            const rate = Math.round(data.profile.rate * 1000) / 10;
             
             el.innerHTML = `
-                <div>Your money could cover</div>
-                <div style="font-size:30px;font-weight:700">${have}</div>
-                <div>of your bills</div>
-                ${next ? `
-                <progress max="${next - prev}" value="${months - prev}" style="width:100%;margin-top:10px;accent-color:var(--primary)"></progress>
-                <div><strong>${naira(Math.ceil(next * spend - r.saved))}</strong> more to reach ${span(next)}</div>` : ''}
-                ${skipped ? `<small>Not counted: ${skipped}</small><br>` : ''}
+                <div style="font-size:28px;font-weight:700">You are ${r.percent.toFixed(1)}% free</div>
+                <div>Your money would last <strong>${have}</strong></div>
+                <div style="margin-top:10px">
+                    ${data.stocksValue ? `<div>Stocks: ${naira(data.stocksValue)}${change}</div>` : ''}
+                    <div>Savings: ${naira(savings)}</div>
+                </div>
+                ${next ? `<div style="margin-top:10px">Next: ${span(next)}. <strong>${naira(Math.ceil(next * spend - r.saved))}</strong> to go.</div>` : ''}
                 <div data-div style="margin-top:10px"></div>
+                ${skipped ? `<small>Not counted (no price): ${skipped}</small>` : ''}
+                <details style="margin-top:8px"><summary>How is this worked out?</summary>
+                    <div>Months: your money ÷ monthly spending of ${naira(spend)}.</div>
+                    <div>Freedom: your money ÷ ${naira(r.target)}. At ${rate}% a year after inflation, that amount could cover your spending. It is an estimate, not a promise.</div>
+                </details>
                 ${button('Update')}`;
         }
         el.querySelector('[data-act="edit"]').onclick = edit;

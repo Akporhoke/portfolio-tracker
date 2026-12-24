@@ -1,9 +1,10 @@
 const MILESTONES = [0.25, 0.5, 1, 5, 10, 25, 50, 100];
 const num = v => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
 
-// holdings: [{ ticker, market, quantity, price, stale }]
+// holdings: [{ ticker, market, quantity, price, buyPrice, stale }]
 function valueHoldings(holdings, usdNgn) {
     let total = 0;
+    let gain = 0; // price change since buying, at today's exchange rate
     const missing = [];
     const stale = [];
 
@@ -17,8 +18,9 @@ function valueHoldings(holdings, usdNgn) {
         }
         if (h.stale) stale.push(h.ticker);
         total += num(h.quantity) * price * fx;
+        if (num(h.buyPrice)) gain += num(h.quantity) * (price - num(h.buyPrice)) * fx;
     }
-    return { total, missing, stale };
+    return { total, gain, missing, stale };
 }
 
 function calculateFreedom({ monthlySpend, outsideSavings, holdingsValue, rate = 0.03 }) {

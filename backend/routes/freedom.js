@@ -35,6 +35,7 @@ async function getHoldings(userId) {
             ticker: s.ticker,
             market: s.market,
             quantity: s.quantity,
+            buyPrice: s.buyPrice,
             price: fresh ? Number(quote.price) : s.currentPrice,
             stale: status === 'stale'
         };
@@ -56,6 +57,8 @@ async function buildResponse(profile) {
     return {
         profile,
         result: calculateFreedom({ ...profile, holdingsValue: value.total }),
+        stocksValue: Math.round(value.total),
+        stocksGain: Math.round(value.gain),
         missingPrices: value.missing,
         stalePrices: value.stale
     };
