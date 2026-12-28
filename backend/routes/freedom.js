@@ -9,7 +9,8 @@ const { getFxRates } = require('../utils/exchangeRate');
 const { valueHoldings, calculateFreedom } = require('../utils/freedomCalc');
 
 const Dividend = require('../models/Dividend');
-const { upcomingDividends } = require('../utils/dividendCalc');
+const HoldingDate = require('../models/HoldingDate');
+const { upcomingDividends, paidDividends } = require('../utils/dividendCalc');
 const { confirmDividend } = require('../services/dividendConfirm');
 
 const FIELDS = ['monthlySpend', 'debt', 'outsideSavings', 'monthlyInvest', 'targetYear', 'rate'];
@@ -75,12 +76,83 @@ router.get('/:userId', async (req, res) => {
     }
 });
 
+const dayOf = date => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' })
+    .format(new Date(date));
+
+// Portfolio stocks, with the buy date the user gave (if any) in place of the date added
+async function getDatedStocks(userId) {
+    const portfolio = await Portfolio.findOne({ userId }).lean();
+    const dates = await HoldingDate.find({ userId }).lean();
+    const byKey = new Map(dates.map(d => [`${d.market}|${d.ticker}`, d.boughtOn]));
+
+    return ((portfolio && portfolio.stocks) || []).map(s => {
+        const boughtOn = byKey.get(`${s.market}|${s.ticker}`) || null;
+        return {
+            ...s,
+            boughtOn,
+            // midday, so the day stays the same in Lagos
+            dateAdded: boughtOn ? `${boughtOn}T12:00:00Z` : s.dateAdded
+        };
+    });
+}
+
+router.get('/:userId/holdings', async (req, res) => {
+    try {
+        const stocks = await getDatedStocks(req.params.userId);
+        const records = await Dividend.find({ symbol: { $in: stocks.map(s => s.ticker) } }).lean();
+        const today = dayOf(new Date());
+        const items = [];
+
+        for (const stock of stocks) {
+            const own = [];
+            for (const d of records) {
+                if (d.symbol !== stock.ticker || (d.market || 'NGX') !== stock.market) continue;
+                if (await confirmDividend(d) !== 'mismatch') own.push(d);
+            }
+            const start = dayOf(stock.dateAdded);
+            const firstRecord = own.map(d => d.exDividendDate).filter(Boolean).sort()[0] || null;
+            const next = upcomingDividends([stock], own, today, dayOf)[0];
+
+            items.push({
+                ticker: stock.ticker,
+                market: stock.market,
+                start,
+                userGaveDate: Boolean(stock.boughtOn),
+                paid: paidDividends(Number(stock.quantity) || 0, stock.market, own, start, today),
+                recordsFrom: firstRecord && start < firstRecord ? firstRecord : null,
+                next: next ? { amount: next.amount, currency: next.currency, paymentDate: next.paymentDate } : null
+            });
+        }
+        res.json({ today, items });
+    } catch (error) {
+        console.error('[GET freedom holdings]', error);
+        res.status(500).json({ error: 'Failed to load holdings' });
+    }
+});
+
+router.put('/:userId/bought', async (req, res) => {
+    try {
+        const { userId } = req.params;
+        const ticker = String(req.body.ticker || '').trim().toUpperCase();
+        const market = String(req.body.market || '');
+        const boughtOn = String(req.body.boughtOn || '');
+
+        if (!ticker || !['NGX', 'US'].includes(market) ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(boughtOn) || Number.isNaN(Date.parse(boughtOn)) ||
+            boughtOn < '1990-01-01' || boughtOn > dayOf(new Date())) {
+            return res.status(400).json({ error: 'Enter a valid date, not in the future' });
+        }
+        await HoldingDate.updateOne({ userId, market, ticker }, { $set: { boughtOn } }, { upsert: true });
+        res.json({ success: true });
+    } catch (error) {
+        console.error('[PUT bought]', error);
+        res.status(500).json({ error: 'Failed to save date' });
+    }
+});
+
 router.get('/:userId/upcoming', async (req, res) => {
     try {
-        const portfolio = await Portfolio.findOne({ userId: req.params.userId }).lean();
-        const stocks = (portfolio && portfolio.stocks) || [];
-        const dayOf = date => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' })
-            .format(new Date(date));
+        const stocks = await getDatedStocks(req.params.userId);
         const today = dayOf(new Date());
 
         const records = await Dividend.find({

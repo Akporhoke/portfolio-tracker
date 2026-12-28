@@ -42,21 +42,34 @@
             const skipped = data.missingPrices.map(escapeHtml).join(', ');
             const rate = Math.round(data.profile.rate * 1000) / 10;
             
+            const prev = [...STEPS].reverse().find(m => m <= months) || 0;
+            const fill = next ? Math.max(1, (months - prev) / (next - prev) * 478) : 478;
+            const big = months >= 24 ? Math.floor(months / 12) : months >= 1 ? Math.floor(months) : Math.floor(months * 30);
+            const unit = months >= 24 ? 'years covered' : months >= 1 ? `month${big === 1 ? '' : 's'} covered` : 'days covered';
+            
             el.innerHTML = `
-                <div style="font-size:28px;font-weight:700">You are ${r.percent.toFixed(1)}% free</div>
-                <div>Your money would last <strong>${have}</strong></div>
-                <div style="margin-top:10px">
-                    ${data.stocksValue ? `<div>Stocks: ${naira(data.stocksValue)}${change}</div>` : ''}
-                    <div>Savings: ${naira(savings)}</div>
-                </div>
-                ${next ? `<div style="margin-top:10px">Next: ${span(next)}. <strong>${naira(Math.ceil(next * spend - r.saved))}</strong> to go.</div>` : ''}
-                <div data-div style="margin-top:10px"></div>
-                ${skipped ? `<small>Not counted (no price): ${skipped}</small>` : ''}
-                <details style="margin-top:8px"><summary>How is this worked out?</summary>
-                    <div>Months: your money ÷ monthly spending of ${naira(spend)}.</div>
-                    <div>Freedom: your money ÷ ${naira(r.target)}. At ${rate}% a year after inflation, that amount could cover your spending. It is an estimate, not a promise.</div>
-                </details>
-                ${button('Update')}`;
+                <div style="background:#063F3A;border-radius:14px;padding:18px;color:#fff;text-align:center">
+                    <div style="display:flex;justify-content:space-between;font-size:14px">
+                        <span>Your freedom</span><span>${r.percent.toFixed(1)}% free</span>
+                    </div>
+                    <svg viewBox="0 0 200 190" style="width:100%;max-width:260px" role="img" aria-label="${have} of bills covered">
+                        <circle cx="100" cy="95" r="76" fill="none" stroke="#14574f" stroke-width="14"/>
+                        <circle cx="100" cy="95" r="76" fill="none" stroke="#8BE5B9" stroke-width="14" stroke-linecap="round"
+                            stroke-dasharray="${fill} 478" transform="rotate(-90 100 95)"/>
+                        <text x="100" y="100" text-anchor="middle" fill="#fff" font-size="54">${big}</text>
+                        <text x="100" y="126" text-anchor="middle" fill="#cfe9e3" font-size="15">${unit}</text>
+                    </svg>
+                    ${next ? `<div style="font-size:18px;font-weight:600">${naira(Math.ceil(next * spend - r.saved))} to reach ${span(next)}</div>` : ''}
+                    <div data-div style="margin-top:10px"></div>
+                    ${skipped ? `<small>Not counted (no price): ${skipped}</small>` : ''}
+                    <details style="margin-top:10px"><summary>Details</summary>
+                        ${data.stocksValue ? `<div>Stocks: ${naira(data.stocksValue)}${change}</div>` : ''}
+                        <div>Savings: ${naira(savings)}</div>
+                        <div>Months: your money ÷ ${naira(spend)} a month.</div>
+                        <div>% free: your money ÷ ${naira(r.target)}, assuming ${rate}% a year after inflation. An estimate, not a promise.</div>
+                    </details>
+                    ${button('Update')}
+                </div>`;
         }
         el.querySelector('[data-act="edit"]').onclick = edit;
         if (r) loadDividends(el);
@@ -137,6 +150,91 @@
         } catch (e) {
             el.textContent = `Freedom Number could not load (${e.message})`;
         }
+    }
+    
+    // ---- Per-stock history inside the NGX / US portfolio popup ----
+    const cash = (currency, n) => `${currency === 'USD' ? '$' : '₦'}${formatNumber(n)}`;
+    const fullDay = d => new Date(`${d}T12:00:00`)
+        .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    
+    function heldFor(start, today) {
+        const days = Math.max(0, Math.round((Date.parse(today) - Date.parse(start)) / 86400000));
+        if (days < 31) return plural(days, 'day');
+        const months = Math.floor(days / 30.44) || 1;
+        if (months < 12) return plural(months, 'month');
+        const rest = months % 12;
+        return plural(Math.floor(months / 12), 'year') + (rest ? ` ${plural(rest, 'month')}` : '');
+    }
+    
+    async function addHistory(market) {
+        try {
+            const res = await fetch(`${url()}/holdings`);
+            if (!res.ok) return;
+            const { today, items } = await res.json();
+            const rows = document.querySelectorAll('#marketStockList .stock-item');
+            const stocks = (state.portfolio.stocks || []).filter(s => s.market === market);
+            
+            stocks.forEach((stock, i) => {
+                const h = items.find(x => x.ticker === stock.ticker && x.market === market);
+                const info = rows[i] && rows[i].querySelector('.stock-info');
+                if (!h || !info || info.querySelector('[data-history]')) return;
+                
+                const box = document.createElement('div');
+                box.dataset.history = '1';
+                box.style.cssText = 'font-size:12px;margin-top:6px';
+                const paid = h.paid.map(p => cash(p.currency, p.amount)).join(' + ');
+                
+                box.innerHTML = `
+                    <div>${h.userGaveDate ? 'Held' : 'In Gaze for'} ${heldFor(h.start, today)}</div>
+                    ${paid ? `<div>Dividends: about ${paid}${h.recordsFrom ? ` (records from ${fullDay(h.recordsFrom)})` : ''}</div>` : ''}
+                    ${h.next ? `<div>Next: about ${cash(h.next.currency, h.next.amount)}${h.next.paymentDate ? ` on ${fullDay(h.next.paymentDate)}` : ''}</div>` : ''}
+                    <button type="button" style="border:0;background:none;padding:4px 0;color:var(--primary);font:inherit;text-decoration:underline">
+                        ${h.userGaveDate ? 'Change buy date' : 'When did you buy it?'}</button>`;
+                
+                // keep taps here from opening the stock popup behind
+                box.onclick = e => e.stopPropagation();
+                
+                box.querySelector('button').onclick = e => {
+                    const input = document.createElement('input');
+                    input.type = 'date';
+                    input.max = today;
+                    input.min = '1990-01-01';
+                    input.style.cssText = 'display:block;width:100%;padding:8px;font:inherit';
+                    const save = document.createElement('button');
+                    save.type = 'button';
+                    save.textContent = 'Save date';
+                    e.target.replaceWith(input, save);
+                    
+                    save.onclick = async () => {
+                        if (!input.value) return showToast('Pick a date', 'warning');
+                        try {
+                            const out = await fetch(`${url()}/bought`, {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ ticker: stock.ticker, market, boughtOn: input.value })
+                            });
+                            if (!out.ok) return showToast('Could not save the date', 'error');
+                            window.renderMarketStockList(market);
+                            load();
+                        } catch (err) {
+                            showToast('Network error. Try again.', 'error');
+                        }
+                    };
+                };
+                info.appendChild(box);
+            });
+        } catch (err) {
+            console.error('[freedom] history', err);
+        }
+    }
+    
+    const originalList = window.renderMarketStockList;
+    if (originalList) {
+        window.renderMarketStockList = market => {
+            originalList(market);
+            addHistory(market);
+        };
     }
     
     document.querySelectorAll('.tab-btn[data-tab="home"]')

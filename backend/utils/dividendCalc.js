@@ -40,4 +40,26 @@ function upcomingDividends(stocks, records, today, dayOf) {
         (a.paymentDate || '9999').localeCompare(b.paymentDate || '9999'));
 }
 
-module.exports = { upcomingDividends };
+// Dividends already paid on one holding since 'start' ('YYYY-MM-DD')
+function paidDividends(quantity, market, records, start, today) {
+    const groups = new Map();
+    for (const d of records) {
+        if (!(d.dividendPerShare > 0) || !d.exDividendDate || !d.paymentDate) continue;
+        // must own it before the ex-date, and the payment date must have arrived
+        if (d.exDividendDate <= start || d.paymentDate > today) continue;
+        const key = [d.exDividendDate, d.paymentDate, d.dividendType].join('|');
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(d);
+    }
+    const totals = {};
+    for (const same of groups.values()) {
+        if (new Set(same.map(d => d.dividendPerShare)).size > 1) continue;
+        const currency = same[0].currency || (market === 'US' ? 'USD' : 'NGN');
+        totals[currency] = (totals[currency] || 0) +
+            quantity * same[0].dividendPerShare * (1 - TAX[market]);
+    }
+    return Object.entries(totals).map(([currency, amount]) =>
+        ({ currency, amount: Math.round(amount * 100) / 100 }));
+}
+
+module.exports = { upcomingDividends, paidDividends };
